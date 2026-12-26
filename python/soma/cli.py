@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -580,6 +581,13 @@ def cmd_bambu_settings(args):
                       "\"High Quality\", \"0.12mm High Quality\"):")
                 for n in w["processes"]:
                     print(f"  {n}")
+            if w["own_filaments"]:
+                print("filament presets the user made for this printer (\"filament\" in print-settings.json, by full name):")
+                for n in w["own_filaments"]:
+                    print(f"  {n}")
+            if w["ams"]:
+                from . import filament
+                print(f"in the AMS ({filament.AMS_NOTE}): " + ", ".join(filament.ams_name(a) for a in w["ams"]))
         return 0
     if not args.query:
         print("Give words to search for, or --where", file=sys.stderr)
@@ -604,6 +612,122 @@ def cmd_bambu_settings(args):
         print(bambu.describe(k))
     if len(hits) > len(shown):
         print(f"... {len(hits) - len(shown)} more, narrow the search or raise --limit")
+    return 0
+
+
+def _day(t):
+    import datetime
+    return datetime.datetime.fromtimestamp(t).strftime("%Y-%m-%d") if t else "never"
+
+
+def cmd_filament(args):
+    """What a filament needs and stands, which one suits a part, what a nozzle can do (filament.py, filamentdb.py)."""
+    from . import filament, filamentdb
+    folder = Path(args.cache_dir) if args.cache_dir else None
+    dump = lambda d: print(json.dumps(d, indent=1, ensure_ascii=False))
+    if args.update:
+        res = filamentdb.update(folder)
+        ok = any(r["ok"] for r in res)
+        if args.json:
+            dump(dict(status="ok" if ok else "error", sources=res, databases=filamentdb.status(folder)))
+        else:
+            for r in res:
+                print(f"{r['label']}: {r['count']} filaments" if r["ok"] else f"{r['error']}, the last download stays",
+                      file=sys.stdout if r["ok"] else sys.stderr)
+        return 0 if ok else 1
+    if args.status:
+        st = filamentdb.status(folder)
+        if args.json:
+            dump(dict(status="ok", databases=st))
+        else:
+            for s in st:
+                print(f"{s['label']}: " + (f"{s['count']} filaments, downloaded {_day(s['fetched'])}" + (" (older than a week)" if s["stale"] else "")
+                                           if s["fetched"] else "not downloaded"))
+        return 0
+    if args.nozzles:
+        rows = filament.nozzles(args.printer)
+        if args.json:
+            dump(rows)
+            return 0
+        for r in rows:
+            print(f"{r['nozzle']:g} mm: layers {r['layer'][0]:g} to {r['layer'][1]:g} mm, a line is {r['line']:g} mm wide, walls at least "
+                  f"{r['wall']:g} mm (two lines); {filament.NOZZLE_USE[r['nozzle']]}")
+        print(f"Layer heights: {rows[0]['source'] if len({r['source'] for r in rows}) == 1 else 'Bambu Studio, or a rule of thumb where it has no preset'}")
+        return 0
+    if args.mine:
+        from . import bambu
+        prof, have = bambu.Profiles(), filament.ams()
+        own = [filament.own_info(prof, n) for n in prof.own_filaments()]
+        if args.json:
+            dump(dict(ams=have, own_presets=own))
+            return 0
+        if have:
+            print(f"In the AMS ({filament.AMS_NOTE}):")
+            for a in have:
+                print(f"  slot {a['slot']}: {filament.ams_name(a)}")
+        else:
+            print("In the AMS: nothing saved by Bambu Studio")
+        print("Filament presets the user made in Bambu Studio:" if own else "Filament presets the user made in Bambu Studio: none")
+        for i in own:
+            print(f"  {filament.own_line(i)}")
+        return 0
+    asked = args.heat is not None or args.outdoor or args.flexible or args.stiff or args.strong
+    query = " ".join(args.name).strip()
+    if asked and query:
+        return _fail("Give a filament's name or what the part needs (--heat, --outdoor ...), not both", 2)
+    if asked:
+        rows = filament.suggest(args.heat, args.outdoor, args.flexible, args.stiff, args.strong)
+        have = filament.ams()
+        if args.json:
+            dump([dict(id=k, remarks=r, in_ams=[filament.ams_name(a) for a in have or [] if a["material"] == k], **filament.FAMILIES[k])
+                  for k, r in rows])
+            return 0 if rows else 1
+        if not rows:
+            return _fail("No material in SOMA's table meets all of this. Drop a requirement, or use metal or a bought part")
+        for k, remarks in rows:
+            print(filament.short_line(k))
+            if remarks:
+                print(f"    {'; '.join(remarks)}")
+        if have:
+            print(filament.ams_fit(have, {k for k, _ in rows}))
+        if args.heat is not None:
+            print(f"Heat: materials whose heat deflection temperature is at least {filament.HEAT_MARGIN:g} °C above {args.heat:g} °C")
+        print("Values from data sheets of dried test pieces, docs/filaments.md. Details of one: soma filament \"<name>\"")
+        return 0
+    if not query:
+        return _fail("Give a filament (soma filament \"PETG HF\"), what the part needs (--heat 80 --outdoor), --mine, --nozzles, --status or --update", 2)
+    fam = filament.family(query)
+    pre = filament.preset(query, args.printer)
+    if fam is None and pre:
+        fam = filament.family(pre["name"]) or filament.family(pre["type"])
+    db = filamentdb.load(folder, offline=args.offline)
+    notes = db["notes"] if db else filamentdb.load.notes
+    clean = re.sub(r"\s*@.*$", "", query)
+    hits, total = filamentdb.search(db["records"], clean, args.limit) if db else ([], 0)
+    if args.json:
+        dump(dict(query=query, material=dict(id=fam, **filament.FAMILIES[fam]) if fam else None, preset=pre, found=hits, total=total,
+                  database=dict(label=db["label"], page=db["page"], fetched=db["fetched"], stale=db["stale"]) if db else None, notes=notes))
+        return 0 if fam or pre or hits else 1
+    if fam:
+        print("\n".join(filament.family_lines(fam)) + "\n  (SOMA's table, sources in docs/filaments.md)")
+    if pre:
+        print("\n".join(filament.preset_lines(pre)))
+    # Only a material ("PLA") matches hundreds of brands: the first five of them say nothing
+    if total > 20 and len(clean.split()) == 1 and fam and args.limit == 5:
+        print(f"{db['label']} ({db['page']}, downloaded {_day(db['fetched'])}) has {total} filaments for {clean}: "
+              "add the brand for its values, or --limit for a list")
+    elif hits:
+        print(f"Filaments on the market ({db['label']}, {db['page']}, downloaded {_day(db['fetched'])}):")
+        for r in hits:
+            print("\n".join(filament.record_lines(r)))
+        if total > len(hits):
+            print(f"  ... {total - len(hits)} more, add the brand or raise --limit")
+    if fam or pre or hits:
+        print(filament.FOOD_NOTE)
+    for n in notes:
+        print(f"note: {n}", file=sys.stderr)
+    if not (fam or pre or hits):
+        return _fail(f"No filament matches {query!r}")
     return 0
 
 
@@ -1011,6 +1135,25 @@ def main(argv=None):
     bs.add_argument("--limit", type=int, default=15, help="most results to show (default 15)")
     bs.add_argument("--json", action="store_true")
     bs.set_defaults(func=cmd_bambu_settings)
+
+    fl = sub.add_parser("filament", help="look up a filament (heat, strength, temperatures, drying), find one for what a part "
+                                         "needs, or see what each nozzle can do")
+    fl.add_argument("name", nargs="*", help="a filament or material: \"PETG HF\", PAHT-CF, \"Prusament ASA\"")
+    fl.add_argument("--heat", type=float, help="suggest materials for a part that gets this warm, °C")
+    fl.add_argument("--outdoor", action="store_true", help="suggest materials for sun and weather")
+    fl.add_argument("--flexible", action="store_true", help="suggest rubber-like materials")
+    fl.add_argument("--stiff", action="store_true", help="suggest materials, the stiffest first")
+    fl.add_argument("--strong", action="store_true", help="suggest materials, the strongest across the layers first")
+    fl.add_argument("--nozzles", action="store_true", help="layer heights and smallest walls by nozzle")
+    fl.add_argument("--printer", help="printer preset of Bambu Studio (default: the one selected there)")
+    fl.add_argument("--mine", action="store_true", help="what the user has: the filaments last seen in the AMS and the filament presets made in Bambu Studio")
+    fl.add_argument("--update", action="store_true", help="download the open filament databases now (otherwise once a week, when needed)")
+    fl.add_argument("--status", action="store_true", help="which databases are downloaded, and when")
+    fl.add_argument("--offline", action="store_true", help="only use what is already downloaded")
+    fl.add_argument("--limit", type=int, default=5, help="most filaments to show from the database (default 5)")
+    fl.add_argument("--cache-dir", help=argparse.SUPPRESS)  # the app names its own app data folder
+    fl.add_argument("--json", action="store_true")
+    fl.set_defaults(func=cmd_filament)
 
     f = sub.add_parser("fcstd", help="FreeCAD file (.FCStd): list its visible parts (info) or convert it to STEP (convert), "
                                      "without FreeCAD")

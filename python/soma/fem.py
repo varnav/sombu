@@ -40,11 +40,29 @@ class FemError(analysis.AnalysisError):
 # Wie im Skill "Festigkeit": E und Festigkeit in MPa, Dichte in g/cm3. Gedruckte Kunststoffe rechnen standardmaessig mit
 # der Festigkeit quer zu den Schichten, weil die Rechnung die Druckrichtung nicht kennt (sicher, aber vorsichtig).
 
+MOIST = "values of dried specimens, nylon gets softer and weaker with moisture"
+
 MATERIALS = {
     "PLA": dict(E=3500, nu=0.36, strength=45, across=20, density=1.24),
     "PETG": dict(E=2000, nu=0.38, strength=40, across=20, density=1.27),
     "ABS": dict(E=2000, nu=0.35, strength=30, across=15, density=1.05),
     "ASA": dict(E=2000, nu=0.35, strength=30, across=15, density=1.07),
+    # Bambu Lab's data sheets (docs/filaments.md), dried specimens. E_across: these are much softer across the layers
+    "PC": dict(E=2110, E_across=1450, nu=0.37, strength=55, across=34, density=1.20),
+    "TPU": dict(E=9.8, E_across=7.4, nu=0.45, strength=27, across=22, density=1.22,
+                note="rubber-like: the linear calculation only holds for small deformations"),
+    "PLA-CF": dict(E=2790, E_across=2160, nu=0.36, strength=38, across=26, density=1.22),
+    "PETG-CF": dict(E=2460, E_across=1340, nu=0.38, strength=35, across=29, density=1.25),
+    "ABS-GF": dict(E=3160, E_across=2250, nu=0.35, strength=36, across=29, density=1.08),
+    "ASA-CF": dict(E=4200, E_across=2290, nu=0.35, strength=34, across=30, density=1.02),
+    "PET-CF": dict(E=4730, E_across=2160, nu=0.38, strength=74, across=35, density=1.29),
+    "PAHT-CF": dict(E=3860, E_across=2180, nu=0.39, strength=92, across=47, density=1.06, note=MOIST),
+    "PA6-CF": dict(E=4430, E_across=2170, nu=0.39, strength=102, across=48, density=1.09, note=MOIST),
+    "PA6-GF": dict(E=2850, E_across=1950, nu=0.39, strength=75, across=27, density=1.14, note=MOIST),
+    "PPA-CF": dict(E=11800, E_across=4300, nu=0.39, strength=168, across=57, density=1.25, note=MOIST),
+    "PPS-CF": dict(E=8230, E_across=2850, nu=0.38, strength=87, across=24, density=1.26),
+    # Printed nylon: the solid material below, across the layers about half as for the others
+    "PA printed": dict(E=1500, nu=0.39, strength=50, across=25, density=1.14),
     "PA": dict(E=1500, nu=0.39, strength=50, density=1.14),
     "POM": dict(E=3000, nu=0.35, strength=60, density=1.41),
     "PMMA": dict(E=3200, nu=0.37, strength=60, density=1.19, note="brittle"),
@@ -53,7 +71,7 @@ MATERIALS = {
     "Steel S235": dict(E=210000, nu=0.3, strength=235, density=7.85),
     "Stainless 1.4301": dict(E=200000, nu=0.3, strength=210, density=7.90),
 }
-ALIASES = {"nylon": "PA", "acrylic": "PMMA", "acryl": "PMMA", "sperrholz": "Plywood", "aluminium": "Aluminium 6082",
+ALIASES = {"nylon": "PA", "printed nylon": "PA printed", "nylon printed": "PA printed", "acrylic": "PMMA", "acryl": "PMMA", "sperrholz": "Plywood", "aluminium": "Aluminium 6082",
            "aluminum": "Aluminium 6082", "alu": "Aluminium 6082", "steel": "Steel S235", "stahl": "Steel S235",
            "s235": "Steel S235", "stainless": "Stainless 1.4301", "edelstahl": "Stainless 1.4301", "1.4301": "Stainless 1.4301"}
 
@@ -84,11 +102,12 @@ def material(spec, across_layers=True):
             raise FemError(f"Unknown material {spec!r}. Known: {', '.join(MATERIALS)}. "
                            "Or a custom one: material=dict(E=..., nu=..., strength=..., density=...) in MPa and g/cm³")
         d = MATERIALS[found]
-        strength, note = d["strength"], d.get("note")
+        E, strength, note = d["E"], d["strength"], d.get("note")
         if "across" in d and across_layers:
             strength = d["across"]
-            note = f"printed: strength across the layers ({d['across']} instead of {d['strength']} MPa)"
-        m = dict(name=found, E=float(d["E"]), nu=float(d["nu"]), strength=float(strength), density=float(d["density"]), note=note)
+            E = d.get("E_across", E)
+            note = "; ".join(filter(None, [f"printed: strength across the layers ({d['across']} instead of {d['strength']} MPa)", note]))
+        m = dict(name=found, E=float(E), nu=float(d["nu"]), strength=float(strength), density=float(d["density"]), note=note)
     if not (m["E"] > 0 and m["strength"] > 0 and 0 <= m["nu"] < 0.5):
         raise FemError(f"Material {m['name']}: E and strength must be positive, nu between 0 and 0.5")
     return m

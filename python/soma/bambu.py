@@ -14,7 +14,10 @@ The settings come from `print-settings.json` in the project (or `--print-setting
       "objects": {"Lid": {"enable_support": 1, "support_type": "tree(auto)", "filament": 2}},   # per part, overrides
                                                     # "settings"; "filament": the part's filament (default 1)
       "rotate": [0, 180, 0],                        # degrees about X, Y, Z for every part, after its print_rotate
-      "bed_type": "Textured PEI Plate"              # optional
+      "bed_type": "Textured PEI Plate",             # optional
+      "needs": {"heat": 80, "outdoor": true}        # optional, what the parts have to stand: heat in °C, outdoor,
+                                                    # flexible; under a part in "objects" too. Not a print setting: the
+                                                    # export warns when the filament does not fit (filament.py)
     }
 
 Keys under "settings" and "objects" are Bambu Studio's own setting names (the same as in its exported
@@ -110,7 +113,9 @@ def where():
     printer = conf.get("machine") or DEFAULT_PRINTER
     procs = printer_processes(prof, printer, prof.load("machine", printer)) if prof.available else []
     return {"installed": True, "program": " ".join(inst["cmd"]), "kind": inst["kind"], "printer": conf.get("machine"), "process": conf.get("process"),
-            "filament": fil[0] if fil else None, "processes": procs}
+            "filament": fil[0] if fil else None, "processes": procs,
+            "own_filaments": [n for n in prof.own_filaments() if _fits(prof, n, printer)] if prof.available else [],
+            "ams": ams_filaments(prof) if prof.available else None}
 
 
 def check_value(key, value):
@@ -184,7 +189,9 @@ def _profile_dirs():
 
 
 def _data_dirs():
-    """Folders where Bambu Studio keeps the user's data (BambuStudio.conf, refreshed system presets)."""
+    """Folders where Bambu Studio keeps the user's data (BambuStudio.conf, refreshed system presets, own presets)."""
+    if os.environ.get("SOMA_BAMBU_DATA"):  # for the tests
+        return [Path(os.environ["SOMA_BAMBU_DATA"])]
     home = Path.home()
     if sys.platform == "win32":
         return [Path(os.environ.get("APPDATA", "")) / "BambuStudio"]
@@ -359,23 +366,76 @@ def studio_exe():
     return inst["exe"] if inst else None
 
 
-def _studio_conf():
-    """Bambu Studio's own settings file (only the preset selection is read from it) or {}."""
+def _conf_file():
+    """(folder, content) of Bambu Studio's settings file, or (None, {}). It also holds the printer's access code: never
+    print or pass on the content, only the few values read below."""
     for d in _data_dirs():
         try:
             # The file ends with a "# MD5 checksum" comment after the JSON, so read the first JSON value only
             text = (d / "BambuStudio.conf").read_text(encoding="utf-8")
-            return json.JSONDecoder().raw_decode(text.lstrip())[0].get("presets", {})
+            conf = json.JSONDecoder().raw_decode(text.lstrip())[0]
+            if isinstance(conf, dict):
+                return d, conf
         except Exception:
             continue
-    return {}
+    return None, {}
+
+
+def _section(conf, key):
+    v = conf.get(key)
+    return v if isinstance(v, dict) else {}
+
+
+def _studio_conf():
+    """The presets selected in Bambu Studio or {}."""
+    return _section(_conf_file()[1], "presets")
+
+
+def _own_filament_files():
+    """The filament presets the user made in Bambu Studio: {name: file}. They are in user/<account>/filament, those not
+    based on a preset of Bambu's in base/ below it; "default" is the folder without an account."""
+    d, conf = _conf_file()
+    if d is None:
+        return {}
+    account = str(_section(conf, "app").get("preset_folder") or "default")
+    if account in (".", "..") or re.search(r"[\\/:]", account):
+        return {}
+    folder = d / "user" / account / "filament"
+    return {f.stem: f for sub in (folder / "base", folder) if sub.is_dir() for f in sorted(sub.glob("*.json"))}
+
+
+def _words(text):
+    return set(re.findall(r"[^\s@\-_,()]+", str(text).lower()))
+
+
+def _over_parent(parent, data):
+    """An own preset's values over its parent's. Bambu Studio saves only what the user changed, a list per extruder
+    variant with "nil" where the parent's value stays (["235", "nil", "nil"]); the variants are matched by name, the
+    parent's order is kept."""
+    out = {**parent, **data}
+    theirs = _as_list(parent.get("filament_extruder_variant"))
+    ours = _as_list(data.get("filament_extruder_variant")) or theirs[:1]
+    if theirs:
+        out["filament_extruder_variant"] = theirs
+    for k, v in data.items():
+        old = parent.get(k)
+        if k == "filament_extruder_variant" or not isinstance(v, list) or not isinstance(old, list) or not old:
+            continue
+        if len(v) == len(ours) and len(old) == len(theirs) and not k.startswith("compatible_"):
+            new = dict(zip(ours, v))
+            out[k] = [o if new.get(name, "nil") == "nil" else new[name] for name, o in zip(theirs, old)]
+        elif "nil" in v:
+            out[k] = [(old[i] if i < len(old) else old[0]) if x == "nil" else x for i, x in enumerate(v)]
+    return out
 
 
 class Profiles:
-    """Lookup of system presets by name, with `inherits` resolved."""
+    """Lookup of presets by name, with `inherits` resolved: Bambu's own ones, and the filament presets the user made
+    (names() lists only Bambu's, own_filaments() the user's; has() and load() know both)."""
 
     def __init__(self, dirs=None):
         self.dirs = _profile_dirs() if dirs is None else dirs
+        self._own = _own_filament_files() if dirs is None and self.dirs else {}
         self._index = {}
         for kind in ("machine", "process", "filament"):
             idx = {}
@@ -392,17 +452,45 @@ class Profiles:
         return sorted(self._index[kind])
 
     def has(self, kind, name):
-        return name in self._index[kind]
+        return name in self._index[kind] or self.is_own(kind, name)
+
+    def is_own(self, kind, name):
+        """A filament preset the user made. A preset of Bambu's with the same name wins."""
+        return kind == "filament" and name in self._own and name not in self._index[kind]
+
+    def own_filaments(self):
+        """The names of the user's filament presets that can be used: readable, and their parent is there."""
+        return sorted(n for n in self._own if self.is_own("filament", n) and self.load("filament", n) is not None)
+
+    def own_changes(self, name):
+        """(parent's name, {setting: (parent's value, own value)}) of a filament preset the user made; ("", {}) when it is
+        not based on another one."""
+        own = self.load("filament", name) or {}
+        parent = str(own.get("inherits") or "")
+        base = self.load("filament", parent) if parent else None
+        if not base:
+            return "", {}
+        return parent, {k: (base.get(k), v) for k, v in own.items()
+                        if k not in _META and k not in ("filament_settings_id", "filament_extruder_variant") and base.get(k) != v}
 
     def load(self, kind, name, _seen=()):
         """The flattened preset (parents first, the child overrides) or None."""
-        f = self._index[kind].get(name)
+        own = self.is_own(kind, name)
+        f = self._own[name] if own else self._index[kind].get(name)
         if f is None or name in _seen:
             return None
         try:
             data = json.loads(f.read_text(encoding="utf-8"))
         except Exception:
             return None
+        if not isinstance(data, dict):
+            return None
+        if own:
+            if not data.get("inherits"):
+                return data
+            # Without its parent it is only a handful of changes, not a preset
+            parent = self.load(kind, data["inherits"], _seen + (name,))
+            return _over_parent(parent, data) if parent else None
         merged = {}
         # Parent first, then the templates it includes (gcode snippets, filament defaults), then its own keys
         parent = data.get("inherits")
@@ -481,7 +569,7 @@ def read_settings(path):
         raise SettingsError(f"{path} is not valid JSON: {e}")
     if not isinstance(data, dict):
         raise SettingsError(f"{path}: the top level must be an object")
-    known = {"printer", "nozzle", "process", "filament", "settings", "objects", "rotate", "bed_type", "filament_color"}
+    known = {"printer", "nozzle", "process", "filament", "settings", "objects", "rotate", "bed_type", "filament_color", "needs"}
     unknown = sorted(set(data) - known)
     if unknown:
         raise SettingsError(f"{path}: unknown key(s) {', '.join(unknown)}. Known: {', '.join(sorted(known))}. "
@@ -489,6 +577,11 @@ def read_settings(path):
     for k in ("settings", "objects"):
         if k in data and not isinstance(data[k], dict):
             raise SettingsError(f"{path}: \"{k}\" must be an object")
+    from . import filament
+    for where_, o in [("", data)] + [(f"{n}: ", o) for n, o in (data.get("objects") or {}).items() if isinstance(o, dict)]:
+        bad = filament.needs_error(o["needs"]) if "needs" in o else None
+        if bad:
+            raise SettingsError(f"{path}: {where_}{bad}")
     for k in ("filament", "filament_color"):
         v = data.get(k)
         if v is None or isinstance(v, str) and v.strip():
@@ -611,13 +704,18 @@ def resolve_process(profiles, query, printer, machine, layer):
 
 def _fits(profiles, name, printer):
     """The filament preset is made for the printer and its nozzle (compatible_printers; none listed: any)."""
-    comp = (profiles.load("filament", name) or {}).get("compatible_printers") or []
+    data = profiles.load("filament", name)
+    if data is None and profiles.is_own("filament", name):
+        return False
+    comp = (data or {}).get("compatible_printers") or []
     return not comp or printer in comp
 
 
 def pick_filament(profiles, query, printer, machine):
-    """Resolves a filament name or short name ("PETG HF", "Bambu PLA Basic") to a system preset made for the printer and
-    its nozzle: "Bambu TPU 85A @BBL P2S" is only for the 0.6 mm nozzle, so on the 0.4 one there is none (None)."""
+    """Resolves a filament name or short name ("PETG HF", "Bambu PLA Basic") to a preset made for the printer and
+    its nozzle: "Bambu TPU 85A @BBL P2S" is only for the 0.6 mm nozzle, so on the 0.4 one there is none (None).
+    A preset the user made is taken by its full name, or when all words of a short name are in it and Bambu has none
+    ("Anycubic PETG", "PLA Silk Improved"): "PLA Silk" alone stays Bambu's."""
     short = _short_model(_printer_model(machine, printer))
     nz = _nozzle_suffix(printer)
     if profiles.has("filament", query):
@@ -631,8 +729,43 @@ def pick_filament(profiles, query, printer, machine):
     low = query.lower()
     hits = [n for n in profiles.names("filament") if f"@bbl {short}".lower() in n.lower() and low in n.lower()
             and _fits(profiles, n, printer)]
+    if not hits:
+        want = _words(query)
+        hits = [n for n in profiles.own_filaments() if want and want <= _words(n) and _fits(profiles, n, printer)]
     hits.sort(key=len)
     return hits[0] if hits else None
+
+
+def ams_filaments(profiles=None):
+    """What Bambu Studio last saved about the AMS of the selected printer: a list of dict(slot, id, name, preset, type), with
+    None for what its presets do not know, or None when nothing is saved. Only the kind of filament: no colour, no
+    remaining amount, and it can be out of date."""
+    conf = _conf_file()[1]
+    saved = _section(conf, "ams_filament_ids")
+    text = saved.get(str(_section(conf, "app").get("user_last_selected_machine")))
+    if text is None and len(saved) == 1:
+        text = next(iter(saved.values()))
+    if not isinstance(text, str) or not text.strip(", "):
+        return None
+    ids = [x.strip() for x in text.split(",")]
+    if not ids[-1]:
+        ids.pop()  # the list ends with a comma
+    profiles = profiles or Profiles()
+    printer = _studio_conf().get("machine") or DEFAULT_PRINTER
+    short = _short_model(_printer_model(profiles.load("machine", printer), printer)).lower()
+    known = {}  # filament id -> (preset name, preset); Bambu's before the user's, then the shortest name
+    names = [n for n in profiles.names("filament") if re.search(rf"@bbl {re.escape(short)}( \d|$)", n.lower())]
+    for n in sorted(names, key=len) + sorted(profiles.own_filaments(), key=len):
+        d = profiles.load("filament", n) or {}
+        if d.get("filament_id") in ids and d["filament_id"] not in known and _fits(profiles, n, printer):
+            known[d["filament_id"]] = (n, d)
+    out = []
+    for i, fid in enumerate(ids, start=1):
+        if fid:
+            name, d = known.get(fid, (None, {}))
+            out.append(dict(slot=i, id=fid, name=re.sub(r"\s*@.*$", "", name) if name else None, preset=name,
+                            type=(_as_list(d.get("filament_type")) or [None])[0]))
+    return out
 
 
 def filament_nozzles(profiles, query, printer):
@@ -797,6 +930,8 @@ def build_project_settings(cfg, profiles=None):
                 # With several filaments every one needs a preset, or the per-filament settings do not line up
                 name = pick_filament(profiles, DEFAULT_FILAMENT, printer, machine)
                 warnings.append(f"filament {i + 1}: preset {q!r} not found for {printer!r}, using {name or DEFAULT_FILAMENT}")
+        if name and name != q and profiles.is_own("filament", q):
+            warnings.append(f"your filament preset {q!r} is not for {printer!r}, using {name!r}: its changes are not in the file")
         names.append(name)
         presets.append(profiles.load("filament", name) if name else None)
     filament_name, filament = names[0], presets[0]
@@ -825,6 +960,17 @@ def build_project_settings(cfg, profiles=None):
     if n == 1 and not filament:
         out["filament_type"] = [str(fil_q).split()[-1].upper() if " " in str(fil_q) else str(fil_q).upper()]
     _project_filaments(out, n, cfg.get("filament_color"))
+    # Filaments with a preset the user made: which preset of Bambu's it is based on and what it changes, as Bambu Studio
+    # saves it. Without that it takes the changes for outdated values of the original
+    own_changed = [[] for _ in range(n)]
+    for i, name in enumerate(names):
+        if name and profiles.is_own("filament", name):
+            parent, diff = profiles.own_changes(name)
+            own_changed[i] = list(diff)
+            g = out.get("inherits_group")
+            if not isinstance(g, list) or len(g) != n + 2:
+                g = out["inherits_group"] = [""] * (n + 2)
+            g[i + 1] = parent
     # Bambu Studio's default is the Cool Plate, which it refuses for PETG, ABS, ASA and others. The textured PEI plate
     # works for everything Bambu sells a filament for.
     out["curr_bed_type"] = cfg.get("bed_type") or DEFAULT_BED
@@ -864,7 +1010,7 @@ def build_project_settings(cfg, profiles=None):
             changed["process"] += [k for k in ("enable_wrapping_detection", "enable_prime_tower")
                                    if k not in changed["process"] and (process or {}).get(k) != "1"]
     # Process, each filament, printer: the agent's filament settings apply to every filament
-    out["different_settings_to_system"] = ([";".join(changed["process"])] + [";".join(changed["filament"])] * n
+    out["different_settings_to_system"] = ([";".join(changed["process"])] + [";".join(dict.fromkeys(o + changed["filament"])) for o in own_changed]
                                            + [";".join(changed["printer"])])
     return out, warnings
 
@@ -1088,8 +1234,13 @@ def write_bambu_3mf(path, items, cfg=None, profiles=None, title=None, info=None)
     files, res, build, meta = {}, [], [], []
     inst = [[] for _ in range(count)]  # the instances of each plate
     fil_names = _as_list(project.get("filament_settings_id")) or [DEFAULT_FILAMENT]
+    # For the checks by material: a preset the user named freely ("Garage spool") with its filament type
+    from . import filament, infill
+    types = _as_list(project.get("filament_type"))
+    fil_labels = [re.sub(r"\s*@.*$", "", f) + f" ({types[i]})" if filament.family(f) is None and i < len(types) and not f.lower().startswith("bambu ") else f
+                  for i, f in enumerate(fil_names)]
     n_fil, used = len(fil_names), set()  # the filaments, and those a part prints with
-    filament_of, infill_of = {}, []
+    filament_of, infill_of, needs_of = {}, [], []
     for n, (name, pos, tri, (px, py), plate) in enumerate(placed, start=1):
         # The 3MF places items in Bambu Studio's scene, where every plate has its own spot
         ox, oy = plate_origin(plate, count, x1 - x0, y1 - y0)
@@ -1113,6 +1264,7 @@ def write_bambu_3mf(path, items, cfg=None, profiles=None, title=None, info=None)
         fil = part_filament(obj_cfg)
         obj_cfg.pop("filament", None)
         obj_cfg.pop("extruder", None)
+        needs = {**(cfg.get("needs") or {}), **(obj_cfg.pop("needs", None) or {})}  # no setting of Bambu Studio
         try:
             fil = int(fil) if fil is not None else 1
         except (TypeError, ValueError):
@@ -1122,10 +1274,11 @@ def write_bambu_3mf(path, items, cfg=None, profiles=None, title=None, info=None)
                             "using filament 1")
             fil = 1
         used.add(fil)
-        filament_of[name] = fil_names[fil - 1]
+        filament_of[name] = fil_labels[fil - 1]
+        needs_of.append((name, needs, fil_labels[fil - 1]))
         # The part's infill as it will print: its own settings over the project's
         infill_of.append((name, {k: obj_cfg.get(k, project.get(k)) for k in INFILL_KEYS}
-                          | {"filament": fil_names[fil - 1], "process": project.get("print_settings_id")}))
+                          | {"filament": fil_labels[fil - 1], "process": project.get("print_settings_id")}))
         for k, v in obj_cfg.items():
             bad = check_value(k, v)
             if bad:
@@ -1147,8 +1300,8 @@ def write_bambu_3mf(path, items, cfg=None, profiles=None, title=None, info=None)
     unknown = [k for k in objects if k not in {p[0] for p in placed} | {p[0].replace(" ", "_") for p in placed}]
     if unknown and len(placed) > 1:
         warnings.append(f"\"objects\" in the settings names no part in this file: {', '.join(unknown)}")
-    from . import infill
     warnings += infill.check(infill_of)
+    warnings += filament.check(needs_of)
     idle = [f"{i} ({fil_names[i - 1]})" for i in range(1, n_fil + 1) if i not in used]
     if idle and len(placed) > 1:
         warnings.append(f"no part prints with filament {', '.join(idle)}: give parts \"filament\": <number> under \"objects\"")
