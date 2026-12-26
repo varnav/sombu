@@ -2,6 +2,8 @@
 
 [English](README.md) · **简体中文**
 
+> **这是 sombu，一个旨在为 SOMA 引入 Bambu Lab（拓竹）集成的项目。** 它基于 [Kai Jungsthoefel 的 SOMA](https://github.com/Kai-Jungsthoefel/SOMA)，不是官方仓库。相关开发在 `dev` 分支上进行：导出包含打印设置、耗材和打印板的 Bambu Studio 项目。`main` 与上游 SOMA 保持一致。下方的网站和下载链接属于原版 SOMA，不包含这些改动。
+
 > **AI translation / AI 翻译：** This page was translated from the [English README](README.md) by an AI and has not been checked by the maintainer, who does not read Chinese. If anything differs, the English version applies.
 >
 > 本页由 AI 从[英文 README](README.md) 翻译而来，维护者不懂中文，未经人工校对，可能存在错误。如有出入，以英文版为准。软件界面目前只有英文。

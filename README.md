@@ -1,5 +1,7 @@
 # SOMA
 
+> **This is sombu, a project to bring Bambu Lab integration into SOMA.** It is based on [SOMA by Kai Jungsthoefel](https://github.com/Kai-Jungsthoefel/SOMA) and is not the official repository. The work is on the `dev` branch: export to Bambu Studio projects with print settings, filaments and plates. `main` is SOMA as it is upstream. The website and downloads below are those of the original SOMA, without these changes.
+
 **Solid Object Modeling with Agents.** A desktop app for designing parametric 3D models together with an AI agent.
 
 **[somacad.app](https://somacad.app)** · [Download](https://somacad.app/download/) · [Video tutorial](https://www.youtube.com/watch?v=9NlayaSF0Gc) · [Changelog](CHANGELOG.md) · [简体中文 (AI translation)](README.zh-CN.md)
