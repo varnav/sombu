@@ -24,7 +24,7 @@ The app shows the result in a 3D viewer next to this terminal. Notes and wishes 
 ## Rules for model.py
 
 1. `from soma import add_part, param, import_step, import_assembly`
-2. **Register every part**: `add_part("Name", workplane_or_shape)`. Unregistered geometry is invisible in the viewer and missing from exports.
+2. **Register every part**: `add_part("Name", workplane_or_shape)`. Unregistered geometry is invisible in the viewer and missing from exports. Model parts in their assembled pose; a printed part that lies differently on the bed gets `print_rotate=(rx, ry, rz)` (degrees), which only exports for printing (STL, 3MF, AMF) apply.
 3. Names are unique. Umlauts are fine, they are shown as written.
 4. Group related parts with `group`: `add_part("Screw front", screw, group="Housing/Screws")` (nested with `/`). Groups show up in the part tree of the app and as sub-assemblies in `output/model.step`.
 5. Mark a part the user brought (for example a circuit board) with `role="reference"`: it is shown semi-transparent and skipped by `soma export --all`. Cut clearances around it, but do not export it. Scenery for an animation or a video (a floor, a stand, a logo) is a reference too: give it `alpha=1` and a `color` to make it opaque.
@@ -32,6 +32,7 @@ The app shows the result in a 3D viewer next to this terminal. Notes and wishes 
 7. **Parameters for the user**: make the values the user would want to change themselves with `param()`: `BORE = param(38.0, "Cylinder bore", min=30, max=42, step=0.5, unit="mm", group="Crank train")`. They appear in the app's Parameters panel, where the user changes them without you. Good parameters are main dimensions, counts, options and positions (`CRANK = param(0, "Crank angle", min=0, max=360, unit="deg")`), usually 3 to 15 per model. Helper and derived values stay plain constants. Choose `min` and `max` so that the model builds and makes sense over the whole range. The default decides the field: `param(18, ...)` whole numbers, `param(True, ...)` a switch, `param("M3", ..., options=["M3", "M4"])` a choice. The user's values are kept in `parameters.json` and take the place of the defaults in the code, `soma build` lists them ("set by the user in the app"). So the number in the code is not always the one in the model. Do not edit `parameters.json` unless the user asks. If the user asks you for a new value of a parameter they set in the panel, change the default in the code and remove its entry from `parameters.json`, so that the code's value applies again.
 8. Load user files with `import_step("inputs/board.step")`: this merges the whole file into one shape. If the file has several parts or sub-assemblies, keep them with `asm = import_assembly("inputs/board.step")` and `add_part("Board", asm, role="reference")`: every body becomes its own part with its name and color, the sub-assemblies become groups under "Board". Move an assembly with `asm.loc = cq.Location((x, y, z))`. STEP files often have their origin in a corner: check the bounding box and move the part deliberately. FreeCAD files (`.FCStd`) load the same way, geometry only. Another SOMA model (a drawer for a workbench, a motor unit) comes in as a component: `soma component add ../Drawer.soma`, then `add_part("Drawer", component("Drawer"))`, placed by its named anchors with `place()`. Read the skill for components first.
 9. Prefer simple, readable CadQuery. Check that operations produced solids. Do not use `show_object` or `cq_editor`. If a build takes longer than a minute, follow "Fast builds" in the CadQuery skill.
+10. Start `model.py` with a docstring whose first line names the model, then a colon and what it does: `"""Phone stand: holds a phone at 60 degrees."""`. Replace the starter box's docstring when you build the user's model. On the first save the app offers the part before the colon ("Phone stand") as the file name.
 
 ## Commands
 
@@ -40,16 +41,21 @@ Run them in this terminal. They work without the app.
 | Command | Purpose |
 |---|---|
 | `soma build` | Runs `model.py`, writes `output/model.step` and the viewer cache. **Run it after every change and read the result.** On errors it prints the file, line and message |
-| `soma export <Part> --format stl` | Exports one part (formats: step, stl, 3mf, amf, brep, iges, obj, vrml, glb, gltf, dxf, svg) |
+| `soma export <Part> --format stl` | Exports one part (formats: step, stl, 3mf, amf, brep, iges, obj, vrml, glb, gltf, dxf, svg). STL, 3MF and AMF lay it down as its `print_rotate` says. `--out` is a folder, or the file itself when it ends in the format's extension (`--out exports/lid.stl`) |
 | `soma export --all --format step` | Exports all parts except references, one file each |
 | `soma export --assembly --format step` | Exports the whole model as one STEP file with groups, names and colors, references under "Reference" |
 | `soma export <Part> --format glb --detail coarse` | Mesh formats (stl, 3mf, amf, obj, glb, gltf) take `--units mm\|cm\|m\|in`, `--up z\|y`, `--detail coarse\|normal\|fine` or `--tolerance <mm>`. Default: glb/gltf in m with Y up (game engines, Blender), the others in mm with Z up |
+| `soma export <Part> --format 3mf --bambu` | A Bambu Studio project: the part on the plate plus the print settings from `print-settings.json` (layer height, walls, infill, supports, one or several filaments with a filament per part, ...), ready to slice. Prefer one file: `soma export --all --format 3mf --bambu --plate` puts all parts on one plate in one 3MF (on several plates when they do not fit one), not one file per part. Format and keys in the skill for 3D printing |
+| `soma bambu-settings --where` | Is Bambu Studio installed, and which printer and filament the user has selected. If yes, choose the print settings together with the model (skill for 3D printing) |
+| `soma bambu-settings <words or name>` | Looks up Bambu Studio settings for `print-settings.json`: meaning, allowed values, range, default |
 | `soma render` | Saves a picture of the current model to `renders/view-iso.png` (`--view top` or a direction `--view=1,-2,1`, `--hide`/`--only` parts or groups, `--fit` parts, `--zoom 2`, `--size 1280x800`, `--out`). **Open the picture and look at it** to check your work, also inside: hide what is in the way. Needs the app with this model open, it renders with the app's viewer |
 | `soma analyze overhang` (or `thickness`, `clearance`) | Value at every spot of the surface with a summary per part. Details in the skill for analysis |
 | `soma analyze fem analyses/x.py` | Stresses, safety and deflection under a load case described in `analyses/x.py`. Details in the skill for FEM |
 | `soma anim build`, `soma anim info "Name"` | Animations from `animations/`. Details in the skill for animation |
 | `soma drawing build`, `soma drawing info "Name"` | Technical drawings from `drawings/` as PDF, DXF and a picture to check. Details in the skill for technical drawings |
 | `soma component add <model.soma>`, `soma component list`, `soma component update` | Other SOMA models inside this one: insert (linked, or `--copy`), list with their parameters, anchors and state, update linked ones from their original (also `relink`, `remove`). Details in the skill for components |
+
+| `soma instructions` | Prints the user's personal instructions (their own rules for every model, set in the app's Settings, kept on their computer, not in this model). Run it once at the start of a conversation. `soma build` prints them again after every build. **Follow them** on top of this file, unless the user says otherwise in the chat. Prints "No personal instructions set." when there are none |
 
 If `soma build` fails, fix the error before doing anything else. Keep the model buildable at all times.
 

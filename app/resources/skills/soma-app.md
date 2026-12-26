@@ -29,7 +29,7 @@ builds it and shows it in 3D. You check the result, point at things, and ask for
 1. **Model menu**: new model, new from CadQuery script, open, recent models, save, make a copy, rename or move. Next to it: whether the model is saved. What a copy is and what Rename or move does: see Saving and history.
 2. **Build status**: "Built" when the model is up to date, "Build failed" if the code has an error. Click for details. With "Auto on" the model is rebuilt whenever the code changes.
 3. **Columns**: show or hide the sidebar, the code and the agent (Ctrl 1, Ctrl 2, Ctrl 3).
-4. **Import**: add files such as STEP or FreeCAD models, images or sketches to `inputs/`, where the agent can use them. Dragging files or folders into the window does the same. A `.soma` file can become a component instead (see Components).
+4. **Import**: add files such as STEP or FreeCAD models, images or sketches to `inputs/`, where the agent can use them. Dragging files or folders into the window does the same. A `.soma` file can become a component instead (see Components). The folder icon left of it opens the workspace directory (`model.py`, `inputs/`, `exports/`) in the file manager.
 5. **Export**: write parts as STL, STEP and other formats.
 6. **Save**: saves the model as a .soma file and adds a version to the history (Ctrl S).
 7. **Sidebar**: parameters, files, analysis, animation, skills, help and settings.
@@ -50,7 +50,7 @@ In a narrow window, such as a phone, SOMA shows one view at a time instead of th
 1. **New model**: starts from a small example (a box with a lid) and opens a terminal in the model folder (Ctrl N). A loading screen shows the steps for the few seconds until the new model is loaded. The arrow next to it also offers **From CadQuery script**, which starts from an existing CadQuery script instead (see "CadQuery scripts"), and **Open folder**, which uses SOMA in a folder of yours (see "Your own folder").
 2. **Open**: opens a .soma or ZIP file (Ctrl O).
 3. **Tutorial**: **Watch video** opens the video tutorial on YouTube in your browser (7 min, from installing to export). **Start tutorial** is a short guided tour of the app with an example model, no agent needed. The cross hides the card.
-4. **Recent**: models you worked on, the newest first. The field above filters them by name. "Open" marks the model that is open right now, "never saved" one that was never saved as a .soma file. The bin on a card removes the model from this computer, a saved .soma file stays.
+4. **Recent**: models you worked on, the newest first. The field above filters them by name. "Open" marks the model that is open right now, "never saved" one that was never saved as a .soma file. The folder icon on a card opens its workspace directory in the file manager. The bin on a card removes the model from this computer, a saved .soma file stays.
 5. **Agents**: the agents for a terminal that SOMA found. Any other agent that runs in a terminal works too. You install them yourself. SOMA AI comes with SOMA and needs no installation (see "SOMA AI").
 6. **Help**: this guide (F1).
 7. **Settings**: general, viewer, SOMA AI, skills, shortcuts, storage and version.
@@ -295,7 +295,7 @@ Ask the agent for a technical drawing ("Make a drawing of the bracket with all d
 ![Files and the code editor](../help/code.png)
 
 1. **Search**: shows only files whose name contains the text, with their folders opened. With a "/" in the text it searches the whole path. Escape clears it.
-2. **File tree**: the model's files. Folders start collapsed, click one to open it; the folder of a file you open in the editor opens by itself. The folder icon at the top opens the working folder in the file manager. Right-click for new, rename, show in Explorer and delete. "Managed by the app" holds files SOMA writes itself.
+2. **File tree**: the model's files. Folders start collapsed, click one to open it; the folder of a file you open in the editor opens by itself. The folder icon at the top opens the workspace directory in the file manager. Right-click for new, rename, show in Explorer and delete. "Managed by the app" holds files SOMA writes itself.
 3. **Drop zone**: drop STEP files, images or sketches here. They go to `inputs/`, where the agent can use them.
 4. **Open files**: one tab per open file.
 5. **Linked to selection**: when on, clicking a part in the viewer jumps to its code.
@@ -333,8 +333,9 @@ The first look at an older version of a large model can take a few minutes: SOMA
 The viewer shows that it is loading, **Cancel** or Esc stops it. Versions the agent built and committed in this session
 open at once.
 
-A model is a single `.soma` file with code, results and the whole history. The first Save asks where to put it,
-after that Ctrl S saves to the same file. Copy or send the file like any other document. Double-clicking a `.soma`
+A model is a single `.soma` file with code, results and the whole history. The first Save asks where to put it and
+suggests a name from the model: the first line of the description at the top of `model.py` ("Phone stand"), or else
+the names of its parts ("Body and Lid"). After that Ctrl S saves to the same file. Copy or send the file like any other document. Double-clicking a `.soma`
 file opens it in a SOMA window of its own (after installing with the installer on Windows or macOS; the portable ZIP on
 Windows and the Linux packages do not register it). A model can be open in one window at a time.
 
@@ -362,7 +363,7 @@ backup, Make a copy makes your version a new model with a file of its own).
 
 1. **Scope**: all parts, or only the selected one.
 2. **Mesh settings**: closed by default, click to open. Units, the axis pointing up and the mesh density for STL, 3MF, AMF, OBJ, GLB and GLTF. "Auto" writes GLB and GLTF in meters with Y up, as game engines (Unity, Unreal, Godot) and Blender expect them, and the other formats in millimeters with Z up, as slicers expect them. "Coarse" gives fewer triangles, for example for a game, "Fine" smoother curves. The settings are remembered, and the closed row shows what differs from Auto.
-3. **Formats**: for 3D printing (STL, 3MF), CAD (STEP, IGES), graphics and 2D (DXF, SVG). All parts become one file per part in a folder you choose.
+3. **Formats**: for 3D printing (STL, 3MF), CAD (STEP, IGES), graphics and 2D (DXF, SVG). All parts become one file per part in a folder you choose. STL, 3MF and AMF lay each part down in its print orientation when the model gives one (`print_rotate`), so a model can stay assembled in the viewer and still print flat.
 4. **As one STEP file**: the whole model in a single STEP file, with the groups as sub-assemblies and the names and colors of the parts, for other CAD programs. Purchased parts such as screws are included, reference parts too, in a group "Reference".
 5. **Everything as ZIP**: the whole model with code, results and history, for someone without SOMA.
 6. **As CadQuery script**: the model as plain CadQuery for CQ-editor, VS Code with ocp_vscode and other tools, without SOMA.
@@ -412,7 +413,7 @@ The folder itself is the model: there is no .soma file to save, and your files s
 
 ![Settings](../help/settings.png)
 
-1. **General**: the tabs of the agent area when a model opens, the start page (checking GitHub for new versions, the tutorial card), the build time limit (10 minutes unless you change it, or no limit) and external agents (see "External agents").
+1. **General**: the tabs of the agent area when a model opens, the start page (checking GitHub for new versions, the tutorial card), the build time limit (10 minutes unless you change it, or no limit), your personal instructions for the agent and external agents (see "External agents").
 2. **Tabs when a model opens**: up to three, the first one is in front. Each is SOMA AI, an empty terminal, one of the agents (Claude Code, OpenCode, Codex, Gemini CLI) or your own command, to start other agent harnesses or command line tools automatically. By default only SOMA AI opens.
 3. **Viewer**: mouse buttons like in your CAD program, zoom direction, perspective or orthographic, display when a model opens, units (millimetres or inches) and decimal places of measurements. With inches, measuring, the selection, the section and analyses show inches (FEM stresses in psi and forces in lbf), the model stays in millimetres and the agent learns that you work in inches. Inch screws to ASME B18.3 (`1/4-20`, `#10-32`) with their holes are among the standard parts the agent uses.
 4. **SOMA AI**: sign in and out, the model SOMA AI thinks with (with a search) and its effort, what the conversation of the open model used, what SOMA AI may do, and the note about its risks again.
@@ -420,6 +421,8 @@ The folder itself is the model: there is no .soma file to save, and your files s
 6. **Shortcuts**: all keys and mouse actions.
 7. **Storage**: how much space SOMA's data takes, and clearing the preview cache.
 8. **About**: versions, components and the agents found, and the folders of SOMA including its logs.
+
+Personal instructions are your own rules for every model, in plain words ("print settings: bed temperature 5 degrees above the default"). They are one text file on this computer, never in a model, its ZIP or its history. SOMA AI follows them from its next message, and agents in a terminal get them from `soma build` and `soma instructions`. Saving them restarts nothing you can see.
 
 Your own command is typed into a terminal in the model folder each time a model opens, like an agent started with +.
 It runs with the model's Python, so `python my_tool.py` finds the model's packages. When the command ends, the terminal

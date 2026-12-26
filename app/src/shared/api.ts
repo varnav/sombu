@@ -46,6 +46,7 @@ export function createSomaApi(t: Transport, env: ApiEnv): SomaApi {
       copyPath: () => t.invoke('project:copyPath'),
       setThumb: (dataUrl) => t.invoke('project:setThumb', dataUrl),
       thumb: (id) => t.invoke('project:thumb', id),
+      revealEntry: (id) => t.invoke('project:revealEntry', id),
       remove: (id) => t.invoke('project:remove', id),
       viewFile: (rel) => t.invoke('project:viewFile', rel),
     },
@@ -178,6 +179,10 @@ export function createSomaApi(t: Transport, env: ApiEnv): SomaApi {
     settings: {
       get: () => t.invoke('settings:get'),
       set: (patch) => t.invoke('settings:set', patch),
+    },
+    instructions: {
+      get: () => t.invoke('instructions:get'),
+      set: (text) => t.invoke('instructions:set', text),
     },
     storage: {
       stats: () => t.invoke('storage:stats'),

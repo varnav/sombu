@@ -130,6 +130,31 @@ def _units_note(project):
     return None
 
 
+# The user's own instructions for the agent (Settings > General), a text file next to the app's settings. They are the
+# user's, not the model's: they never travel with a model, and SOMA is not changed by them.
+INSTRUCTIONS_HEAD = ("Personal instructions of the user (SOMA Settings > General). They apply to every model on this "
+                     "computer and come on top of AGENTS.md. Follow them, unless the user asks otherwise in the chat:")
+INSTRUCTIONS_MAX = 20000  # the app allows far less, this only guards against a file edited by hand
+
+
+def _user_instructions():
+    """The text of the user's personal instructions, None when there are none or outside the app."""
+    f = os.environ.get("SOMA_INSTRUCTIONS")
+    if not f:
+        return None
+    try:
+        text = Path(f).read_text(encoding="utf-8-sig")[:INSTRUCTIONS_MAX].strip()
+    except (OSError, ValueError):
+        return None
+    return text or None
+
+
+def cmd_instructions(args):
+    text = _user_instructions()
+    print(f"{INSTRUCTIONS_HEAD}\n\n{text}" if text else "No personal instructions set.")
+    return 0
+
+
 def cmd_build(args):
     from . import build
     res = build.run_build(args.project, reuse=not args.force)
@@ -140,6 +165,10 @@ def cmd_build(args):
     units = None if args.json else _units_note(args.project)
     if units:
         print(units)
+    # Every build, so the agent sees them again in a long conversation (the text is short)
+    mine = None if args.json else _user_instructions()
+    if mine:
+        print(f"\n{INSTRUCTIONS_HEAD}\n{mine}")
     # Das Aufraeumen von OCP und vtk beim normalen Beenden kostet fast eine Sekunde und bringt nichts:
     # alle Dateien sind geschrieben und geschlossen, also Puffer leeren und sofort beenden
     sys.stdout.flush()
@@ -176,6 +205,70 @@ def _export_one(shape, fmt, path, name="part", mesh_opts=None):
     return []
 
 
+def _export_bambu(parts, path, cfg, mesh_opts, title=None):
+    """Bambu Studio project 3MF (bambu.py) with all given parts, on one plate or as many as they need: mm and Z up always, the detail option
+    still applies. parts: registry entries, each turned into its print orientation (add_part(print_rotate=...))."""
+    from . import bambu, meshexport, printpose
+    after = _settings_rotation(cfg)
+    items, notes = [], []
+    for p in parts:
+        shape = printpose.for_print(p)
+        flat = printpose.note_for(p, after)
+        if flat:
+            notes.append(flat)
+        lin, ang = meshexport.detail_tolerance(shape, (mesh_opts or {}).get("detail", "normal"), (mesh_opts or {}).get("tol"))
+        bodies = meshexport.body_meshes(shape, p["name"], lin, ang)
+        if not bodies:
+            raise RuntimeError(f"The part {p['name']!r} could not be meshed (no faces with triangles)")
+        notes += meshexport.problems(bodies)
+        items.append((p["name"], bodies))
+    info = {}
+    notes += bambu.write_bambu_3mf(path, items, cfg, title=title, info=info)
+    # Parts whose filaments bind and wear on each other where they run together (PAHT-CF on PAHT-CF): checked in
+    # the assembled pose, after the meshes for the file, as the finer mesh of the check stays on the shapes
+    if len(parts) > 1:
+        from . import printfit
+        notes += printfit.rubbing_notes(parts, info.get("filament_of") or {}, info.get("nozzle") or 0.4)
+    return notes
+
+
+def _settings_rotation(cfg):
+    """The "rotate" of print-settings.json as a matrix (it turns every part after its own print_rotate), or None."""
+    from . import printpose
+    try:
+        return printpose.matrix([float(a) for a in cfg["rotate"]]) if (cfg or {}).get("rotate") else None
+    except (TypeError, ValueError, KeyError):
+        return None  # read_settings reports a broken value, the check for lying flat then goes without it
+
+
+def _print_shape(p, fmt):
+    """The part as it goes into a file of format fmt: turned into its print orientation for slicer formats, with a
+    note when it does not lie flat. Other formats keep the model's pose."""
+    from . import printpose
+    if fmt not in printpose.PRINT_FORMATS:
+        return p["shape"], []
+    flat = printpose.note_for(p)
+    return printpose.for_print(p), [flat] if flat else []
+
+
+# The name a model has until it is saved under a file name (older models: the German one)
+DEFAULT_MODEL_NAMES = ("New model", "Neues Modell")
+
+
+def _model_name(root, parts):
+    """The model's name for a file that holds all of it: its name in project.json. A model not saved yet still has the
+    default "New model" there, and its working folder is named by its id, so the file is named after its parts then:
+    "Lid", "Lid Hook", "Lid Hook and 3 more"."""
+    from . import build
+    name = " ".join(str(build.read_project_json(root).get("name") or "").split())
+    if name and name not in DEFAULT_MODEL_NAMES:
+        return name
+    names = [p["name"] for p in parts]
+    if not names:
+        return name or root.name
+    return " ".join(names[:2]) + (f" and {len(names) - 2} more" if len(names) > 2 else "")
+
+
 def cmd_export(args):
     root = Path(args.project).resolve()
     fmt = args.format.lower()
@@ -202,6 +295,44 @@ def cmd_export(args):
         print(f"{', '.join(given)} only apply to mesh formats ({', '.join(meshexport.MESH_FORMATS)}), not to {fmt}",
               file=sys.stderr)
         return 2
+    bambu_cfg = None
+    if args.bambu:
+        if fmt != "3mf":
+            print("--bambu only works with --format 3mf", file=sys.stderr)
+            return 2
+        from . import bambu
+        sf = Path(args.print_settings) if args.print_settings else root / bambu.SETTINGS_FILE
+        if not sf.is_absolute():
+            sf = root / sf
+        try:
+            bambu_cfg = bambu.read_settings(sf) if sf.exists() or args.print_settings else {}
+        except bambu.SettingsError as e:
+            print(e, file=sys.stderr)
+            return 2
+        if not sf.exists():
+            print(f"note: no {bambu.SETTINGS_FILE} in the project, using Bambu Studio's defaults for the printer")
+    elif args.print_settings or args.plate:
+        print("--print-settings and --plate need --bambu", file=sys.stderr)
+        return 2
+    if args.plate and args.assembly:
+        print("--plate cannot be combined with --assembly", file=sys.stderr)
+        return 2
+    # --out is a folder, or one file when it ends in the format's extension (exports/shelf.3mf)
+    target = Path(args.out or "exports")
+    target = target if target.is_absolute() else root / target
+    out_file = target if target.suffix.lower() == f".{fmt}" else None
+    if out_file is not None and out_file.is_dir():
+        print(f"--out {args.out} is a folder, although it ends in .{fmt}: give another name", file=sys.stderr)
+        return 2
+    if out_file is None and target.is_file():
+        print(f"--out {args.out} is a file: give a folder, or a file name ending in .{fmt}", file=sys.stderr)
+        return 2
+    out_dir = out_file.parent if out_file is not None else target
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        print(f"Cannot create the folder {out_dir}: {e.strerror or e}", file=sys.stderr)
+        return 1
     from . import build
     try:
         parts = build.run_model(root)
@@ -209,7 +340,7 @@ def cmd_export(args):
         print(f"Cannot export, the model does not build: {e.message}", file=sys.stderr)
         return 1
     if args.assembly:
-        return _export_assembly(root, parts, root / (args.out or "exports"))
+        return _export_assembly(root, parts, out_dir, out_file)
     if args.all:
         # Referenzen (E34) und Zukaufteile wie Schrauben (E48) gehoeren nicht zu --all, einzeln gehen sie
         chosen = [p for p in parts if p["role"] not in ("reference", "hardware")]
@@ -222,29 +353,48 @@ def cmd_export(args):
             names = ", ".join(repr(p["name"]) for p in parts)
             print(f"Part {args.part!r} not found. Registered: {names}", file=sys.stderr)
             return 1
-    out_dir = root / (args.out or "exports")
-    out_dir.mkdir(parents=True, exist_ok=True)
-    for p in chosen:
-        path = out_dir / f"{p['step_name']}.{fmt}"
+    if out_file is not None and not args.plate and len(chosen) > 1:
+        print(f"--out {args.out} names one file, but the {len(chosen)} parts give a file each: give a folder"
+              + (", or add --plate for one 3MF with all parts" if bambu_cfg is not None else ""), file=sys.stderr)
+        return 2
+    if args.plate:
+        name = _model_name(root, chosen)
+        from . import registry
+        path = out_file or out_dir / f"{registry.ascii_name(name)}.3mf"
         try:
-            notes = _export_one(p["shape"], fmt, path, p["name"], mesh_opts)
+            notes = _export_bambu(chosen, path, bambu_cfg, mesh_opts, title=name)
+        except Exception as e:
+            print(f"Export of the plate failed: {type(e).__name__}: {e}", file=sys.stderr)
+            return 1
+        print(f"exported: {path.relative_to(root).as_posix() if path.is_relative_to(root) else path.as_posix()}")
+        for n in notes:
+            print(n if n.startswith("note: ") else f"warning: {n}")
+        return 0
+    for p in chosen:
+        path = out_file or out_dir / f"{p['step_name']}.{fmt}"
+        try:
+            if bambu_cfg is not None:
+                notes = _export_bambu([p], path, bambu_cfg, mesh_opts)
+            else:
+                shape, notes = _print_shape(p, fmt)
+                notes = notes + _export_one(shape, fmt, path, p["name"], mesh_opts)
             # Im Projekt relativ (so liest es der Agent), ein Ziel ausserhalb (Speicherdialog der App) absolut
             print(f"exported: {path.relative_to(root).as_posix() if path.is_relative_to(root) else path.as_posix()}")
             for n in notes:
-                print(f"warning: {n}")
+                print(n if n.startswith("note: ") else f"warning: {n}")
         except Exception as e:
             print(f"Export of {p['name']!r} as {fmt} failed: {type(e).__name__}: {e}", file=sys.stderr)
             return 1
     return 0
 
 
-def _export_assembly(root, parts, out_dir):
+def _export_assembly(root, parts, out_dir, out_file=None):
     """The whole model as one STEP file (issue #11): the same assembly as output/model.step with groups, names and
-    colors, references under "Reference". Built fresh from the code, unlike output/model.step from the last build."""
+    colors, references under "Reference". Built fresh from the code, unlike output/model.step from the last build.
+    out_file: the file --out names, else <model name>.step in out_dir."""
     from . import build, registry
-    name = build.read_project_json(root).get("name") or root.name
-    path = out_dir / f"{registry.ascii_name(name)}.step"
-    out_dir.mkdir(parents=True, exist_ok=True)
+    name = _model_name(root, [p for p in parts if p["role"] != "reference"])
+    path = out_file or out_dir / f"{registry.ascii_name(name)}.step"
     try:
         build.step_assembly(parts, name).export(str(path))
     except Exception as e:
@@ -410,6 +560,51 @@ def cmd_component(args):
         return fail(str(e))
     except OSError as e:
         return fail(f"{type(e).__name__}: {e}")
+
+
+def cmd_bambu_settings(args):
+    """Looks up Bambu Studio settings (names, meaning, allowed values, defaults) for print-settings.json."""
+    from . import bambu
+    if args.where:
+        w = bambu.where()
+        if args.json:
+            print(json.dumps(w, indent=1))
+        elif not w["installed"]:
+            print("Bambu Studio: not found (SOMA_BAMBU_STUDIO can point to its program)")
+        else:
+            print(f"Bambu Studio: installed ({w['program']})")
+            for k in ("printer", "process", "filament"):
+                print(f"selected {k}: {w[k] or 'unknown'}")
+            if w.get("processes"):
+                print("process presets for this printer (\"process\" in print-settings.json, short names work: "
+                      "\"High Quality\", \"0.12mm High Quality\"):")
+                for n in w["processes"]:
+                    print(f"  {n}")
+        return 0
+    if not args.query:
+        print("Give words to search for, or --where", file=sys.stderr)
+        return 2
+    ref = bambu.reference()
+    if not ref:
+        print("The Bambu Studio settings list is missing from this installation", file=sys.stderr)
+        return 1
+    terms = [t.lower() for t in args.query]
+    hits = [k for k, d in ref.items()
+            if all(t in k.lower() or t in d.get("label", "").lower() or t in d.get("tooltip", "").lower()
+                   or t in d.get("category", "").lower() for t in terms)]
+    if not hits:
+        print(f"No setting matches {' '.join(args.query)!r}")
+        return 1
+    exact = [k for k in hits if k in terms]
+    shown = exact or hits[: args.limit]
+    if args.json:
+        print(json.dumps({k: ref[k] for k in shown}, indent=1, ensure_ascii=False))
+        return 0
+    for k in shown:
+        print(bambu.describe(k))
+    if len(hits) > len(shown):
+        print(f"... {len(hits) - len(shown)} more, narrow the search or raise --limit")
+    return 0
 
 
 def cmd_fcstd(args):
@@ -769,6 +964,9 @@ def main(argv=None):
                    help="build even if another build of this model just finished and no file changed since it started")
     b.set_defaults(func=cmd_build)
 
+    i = sub.add_parser("instructions", help="print the user's personal instructions for the agent (Settings > General)")
+    i.set_defaults(func=cmd_instructions)
+
     e = sub.add_parser("export", help="export single parts, or the whole model as one STEP file")
     g = e.add_mutually_exclusive_group(required=True)
     g.add_argument("part", nargs="?", help="name of the part")
@@ -777,7 +975,8 @@ def main(argv=None):
                    help="the whole model as one STEP file with groups, names and colors, reference parts under "
                         "\"Reference\" (only with --format step)")
     e.add_argument("--format", required=True, help=", ".join(EXPORT_FORMATS))
-    e.add_argument("--out", help="target folder, relative to the project or absolute (default: exports)")
+    e.add_argument("--out", help="target folder, relative to the project or absolute (default: exports), or the file "
+                   "itself when it ends in the format's extension (one part, --plate or --assembly)")
     e.add_argument("--units", choices=["mm", "cm", "m", "in"],
                    help="mesh formats: unit of the file (default: m for glb/gltf, mm otherwise)")
     e.add_argument("--up", choices=["z", "y"],
@@ -786,6 +985,12 @@ def main(argv=None):
                    help="mesh formats: mesh density (default: normal)")
     e.add_argument("--tolerance", type=float,
                    help="mesh formats: maximum deviation of the mesh from the surface in mm, overrides --detail")
+    e.add_argument("--bambu", action="store_true",
+                   help="3mf: a Bambu Studio project with the print settings from print-settings.json (see the skill "
+                        "for 3D printing), ready to slice")
+    e.add_argument("--plate", action="store_true",
+                   help="with --bambu: all chosen parts in one file, on one plate or as many plates as they need (default: one file per part)")
+    e.add_argument("--print-settings", help="with --bambu: settings file (default: print-settings.json in the project)")
     e.add_argument("--project", default=".")
     e.set_defaults(func=cmd_export)
 
@@ -797,6 +1002,15 @@ def main(argv=None):
     q.add_argument("--project", default=".")
     q.add_argument("--json", action="store_true")
     q.set_defaults(func=cmd_cadquery)
+
+    bs = sub.add_parser("bambu-settings", help="look up Bambu Studio settings for print-settings.json: names, meaning, "
+                                               "allowed values, defaults (search by words, or a setting name)")
+    bs.add_argument("query", nargs="*", help="words to search in names, labels and descriptions, or an exact setting name")
+    bs.add_argument("--where", action="store_true",
+                    help="is Bambu Studio installed, and which printer, process and filament has the user selected")
+    bs.add_argument("--limit", type=int, default=15, help="most results to show (default 15)")
+    bs.add_argument("--json", action="store_true")
+    bs.set_defaults(func=cmd_bambu_settings)
 
     f = sub.add_parser("fcstd", help="FreeCAD file (.FCStd): list its visible parts (info) or convert it to STEP (convert), "
                                      "without FreeCAD")
