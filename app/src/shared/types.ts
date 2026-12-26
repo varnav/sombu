@@ -322,6 +322,11 @@ export interface UpdateInfo {
   current: string; latest?: string; url: string; published?: string; error?: string;
 }
 
+/** One of the open filament databases behind `soma filament` (filamentdb.py): what is downloaded. `fetched`: seconds, null without a download. */
+export interface FilamentDb { source: string; label: string; fetched: number | null; count: number; stale: boolean }
+/** `failed`: messages of the databases that did not answer. `ok`: at least one was downloaded (update) or the state could be read (status). */
+export interface FilamentDbResult { ok: boolean; databases: FilamentDb[]; failed: string[]; error?: string }
+
 /** Eine mitgelieferte Komponente: npm-Paket der App oder Python-Paket, das soma voraussetzt. Lizenz wie in ihren Metadaten. */
 export interface ComponentInfo { name: string; version: string; license: string }
 /** Angaben für „About“ in den Einstellungen (E81). */
@@ -771,6 +776,8 @@ export interface SomaApi {
   about: { info(): Promise<AboutInfo>; copy(): Promise<FileOpResult> };
   /** Neueste Version auf GitHub, einmal je Sitzung gefragt. */
   updates: { check(): Promise<UpdateInfo> };
+  /** Open filament databases: what is downloaded, and downloading them now (otherwise once a week, when a lookup needs them). */
+  filaments: { status(): Promise<FilamentDbResult>; update(): Promise<FilamentDbResult> };
   /** Animationen (E58): Liste aus .soma/anim/index.json, bauen über `soma anim build`. */
   anim: {
     list(): Promise<AnimList>;

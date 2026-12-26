@@ -147,6 +147,7 @@ export const SHOTS = [
     marks: [
       { label: 'Scope', sel: '#menu-export .seg', at: 'l' },
       { label: 'Mesh settings', sel: '#exp-mesh-toggle', at: 'l' },
+      { label: 'Update filament data', sel: '#btn-filaments', at: 'l' },
       { label: 'Formats', sel: '#menu-export .chips', at: 'l', box: true },
       { label: 'As one STEP file', sel: '#exp-step-asm', at: 'l' },
       { label: 'Everything as ZIP', sel: '#exp-zip', at: 'l' },

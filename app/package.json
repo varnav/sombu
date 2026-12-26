@@ -43,6 +43,7 @@
     "test:parmesh": "node test/parmesh.mjs",
     "test:meshexport": "node test/meshexport.mjs",
     "test:bambu": "node test/bambu.mjs",
+    "test:filament": "npm run build && node test/filament.mjs",
     "test:fcstd": "node test/fcstd.mjs",
     "help:shots": "npm run build && node test/helpshots.mjs",
     "dist": "npm run build && electron-builder --config electron-builder.config.cjs --publish never",

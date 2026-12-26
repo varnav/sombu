@@ -31,8 +31,9 @@ study.force("Bracket", faces=">X", N=(0, 0, -49))      # total force on the face
 ```
 
 - `Study(title, material="PLA", safety=2, mesh=None, across_layers=True, parts=None)`. Materials: PLA, PETG, ABS, ASA,
-  PA, POM, PMMA, Plywood, Aluminium 6082, Steel S235, Stainless 1.4301, or your own `dict(E=, nu=, strength=, density=)`
-  (MPa, g/cm³). Printed plastics use the strength across the layers unless `across_layers=False`.
+  PC, TPU (small deformations only), PLA-CF, PETG-CF, ABS-GF, ASA-CF, PET-CF, PAHT-CF, PA6-CF, PA6-GF, PPA-CF, PPS-CF,
+  "PA printed" (nylon from the printer), PA (solid nylon), POM, PMMA, Plywood, Aluminium 6082, Steel S235, Stainless 1.4301, or your own `dict(E=, nu=, strength=, density=)`
+  (MPa, g/cm³). Printed plastics use the strength (fiber-filled ones, PC and TPU also the stiffness) across the layers unless `across_layers=False`.
   `study.set_material("Shaft", "Steel S235")` for one part.
 - The file may reuse the model's constants with `from model import ...` (for example a length for `near=`);
   `add_part` has no effect there.

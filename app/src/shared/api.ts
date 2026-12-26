@@ -196,6 +196,10 @@ export function createSomaApi(t: Transport, env: ApiEnv): SomaApi {
       info: () => t.invoke('about:info'),
       copy: () => t.invoke('about:copy'),
     },
+    filaments: {
+      status: () => t.invoke('filaments:status'),
+      update: () => t.invoke('filaments:update'),
+    },
     updates: {
       check: () => t.invoke('updates:check'),
     },

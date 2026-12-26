@@ -23,6 +23,7 @@ import { voice } from './core';
 import { micAccess } from './voice';
 import { areaDir, clearPreviews, isStorageArea, storageStats } from './storage';
 import { terminalEnv } from './terminals';
+import { filamentStatus, filamentUpdate } from './filaments';
 import { checkUpdate } from './updates';
 import { getSkillBases, getSkillDefaults, isProjectId, setSkillBase, setSkillDefault } from './workspace';
 import { fileOpBlockReason } from '../shared/editable';
@@ -386,6 +387,8 @@ export function registerCommands(ctl: ProjectController, handle: Handle, on: On)
   });
   handle('about:info', () => aboutInfo(agents));
   // Nur wenn die Einstellung es erlaubt: Ausgeschaltet geht keine Anfrage ins Netz
+  handle('filaments:status', () => filamentStatus());
+  handle('filaments:update', () => filamentUpdate());
   handle('updates:check', () => checkUpdate(readSettings().settings.start.updateCheck));
   handle('about:copy', async (): Promise<FileOpResult> => {
     return copy(aboutText(await aboutInfo(agents)));

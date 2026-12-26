@@ -67,7 +67,19 @@ Constants at the top of `model.py` (or in `parts/params.py`): `NOZZLE = {{nozzle
 
 ## Material
 
-PLA: stiff, soft above about 55 °C. PETG: tougher, add 0.1 mm to sliding clearances. ABS and ASA: shrink and warp,
+Do not choose a filament or quote its values from memory, look them up:
+
+- `soma filament --heat 80 --outdoor` (also `--flexible`, `--stiff`, `--strong`) lists the materials for what the part
+  has to stand, the easiest to print first. Ask the user when you do not know how warm it gets or whether it stays outdoors.
+- `soma filament "PAHT-CF"` or `soma filament "Prusament PETG"`: heat, strength along and across the layers, shrinkage, the
+  temperatures of the user's Bambu Studio preset, and the values of filaments on the market.
+- `soma filament --mine`: what the user has: the filaments last seen in the AMS, and the filament presets the user made in
+  Bambu Studio with what they change. When several materials suit the part, prefer one that is in the AMS, and say so when
+  none of them does. The AMS list has no colours or amounts and can be out of date, and the user may have other spools on
+  the shelf: name the filament you chose and let the user correct you, do not claim that it is loaded.
+- `soma filament --nozzles`: layer heights and smallest walls by nozzle.
+
+In short: PLA: stiff, soft above about 55 °C, loaded parts below 47 °C. PETG: tougher, add 0.1 mm to sliding clearances. ABS and ASA: shrink and warp,
 round the corners of large flat parts. TPU: flexible, thicker walls, no press fits.
 
 ## Fits and clearances
@@ -141,7 +153,8 @@ printer), plan the print settings together with the model, as part of the task:
    when the parts do not fit one), not one file per part, so the user opens one file and prints. Use the printer from `--where` (not its selected filament:
    that is only what the user printed last) unless the user said otherwise. The filament is Bambu PLA Basic, the
    default when `filament` is left out. Take another one only when the part needs it: PETG or ASA for heat,
-   outdoor use or toughness, TPU for flexible parts, or what the user asks for.
+   outdoor use or toughness, TPU for flexible parts, or what the user asks for. Among those that suit, prefer what the
+   user has (`soma filament --mine`).
 3. Tell the user in the answer what you chose and why, in a short list, and that the 3MF opens in Bambu Studio with
    these settings. Do not make them click through the settings.
 
@@ -189,10 +202,16 @@ load. Choose the pattern and density for what the part does:
   grid or triangles at 40 % and more (the nozzle hits the crossings), more than 60 %, a stiff pattern for TPU. Change
   the setting, or tell the user why it is meant that way.
 
+- `needs` says what the parts have to stand: `"needs": {"heat": 80, "outdoor": true}` (heat in °C; `"flexible": true`), at
+  the top for all parts or under a part in `objects`. Write it whenever you know it: the export then warns when a part's
+  filament does not fit and names some that do. It is not a print setting and does not go into the file.
 - `printer`, `filament`, `process` are optional Bambu Studio preset names; short names are looked up for the
   printer (`"PETG HF"`, `"High Quality"`). Without `printer` the one selected in Bambu Studio is used, without
   `filament` Bambu PLA Basic, without `process` the Standard preset for the layer height (without one, half the
   nozzle: 0.20 mm on 0.4, 0.30 mm on 0.6).
+- A filament preset the user made in Bambu Studio works too, by its full name (`"Bambu PLA Silk @BBL P2S - Improved"`) or
+  a short one when Bambu has no such filament (`"Anycubic PETG"`). A short name that Bambu has too (`"PLA Silk"`) means
+  Bambu's: when `soma filament "PLA Silk"` lists an own preset with changed values, tell the user and ask which one.
 - `nozzle` (0.2, 0.4, 0.6, 0.8) is optional. Without it the export keeps the printer's nozzle, except where the
   filament needs another: fiber-filled engineering filaments (PAHT-CF, PA6-CF, PA6-GF, PPA-CF, PPA-GF, PPS-CF,
   PET-CF) get the 0.6 mm nozzle, as Bambu recommends, and a filament without a preset for the nozzle gets the next one
@@ -256,8 +275,8 @@ Filament (a short name is enough, `"filament": "PETG HF"`):
 |---|---|---|
 | Bambu PLA Basic | Default: stiff, accurate, easy | Soft above about 55 °C: not in a car, near heat or outdoors |
 | Bambu PLA Matte | Looks: hides layer lines | Slightly weaker than PLA Basic |
-| Bambu PETG HF | Tougher, warm places (to about 70 °C), moisture, light outdoor use | Sticks hard to textured PEI (glue stick as release helps), never the Cool Plate |
-| Bambu ASA | Outdoor, UV, heat to about 95 °C | Needs an enclosed printer (P1S, P2S, X1, H2D, not the A1). Warps: brim, rounded corners |
+| Bambu PETG HF | Tougher, warm places (loaded to about 60 °C), moisture, light outdoor use | Sticks hard to textured PEI (glue stick as release helps), never the Cool Plate |
+| Bambu ASA | Outdoor, UV, heat (loaded to about 90 °C) | Needs an enclosed printer (P1S, P2S, X1, H2D, not the A1). Warps: brim, rounded corners |
 | Bambu TPU for AMS | Flexible parts (grips, bumpers, seals) | Works from the AMS. Other TPU must run from the external spool: tell the user |
 | Carbon or glass fiber (PLA-CF, PETG-CF, PA-CF ...) | Stiff, light, matte | Needs a hardened steel nozzle: ask the user before you choose one. PA, PPA and PET with fiber print with the 0.6 mm nozzle (the export picks it). Fiber nylon on itself binds where parts move: see "Parts that move on each other" |
 

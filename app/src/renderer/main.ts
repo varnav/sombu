@@ -1,6 +1,6 @@
 import { affectsBuild } from '../shared/editable';
 import { DEFAULT_SETTINGS, KNOWN_AGENTS, openTabTitle, type OpenPrefs, type SettingsPatch, type SettingsResult, type SettingsState } from '../shared/settings';
-import type { AgentInfo, AnimEntry, BuildStatus, CadQueryImportResult, ModelComponent, DrawingEntry, DrawingList, ExportResult, FileNode, ImportResult, MeshExportOptions, ModelMap, PartMap, PreviewResult, ProjectInfo, ProjectListEntry, ResultEntry, SaveState, UpdateInfo } from '../shared/types';
+import type { AgentInfo, AnimEntry, BuildStatus, CadQueryImportResult, ModelComponent, DrawingEntry, DrawingList, ExportResult, FilamentDb, FilamentDbResult, FileNode, ImportResult, MeshExportOptions, ModelMap, PartMap, PreviewResult, ProjectInfo, ProjectListEntry, ResultEntry, SaveState, UpdateInfo } from '../shared/types';
 import { MM_PER_INCH } from '../shared/units';
 import { prefUnits, setPrefUnits } from './unitpref';
 import { AnalysisPanel } from './analysispanel';
@@ -1769,6 +1769,7 @@ function renderExportScope(): void {
 }
 function openExportMenu(anchor: HTMLElement = $('btn-export')): void {
   renderExportScope();
+  void renderFilaments();
   const m = $('menu-export');
   if (!menus.isOpen(m)) setMeshOptsOpen(false);
   if (!menus.isOpen(m)) menus.toggle(m, anchor, anchor.id === 'btn-export' ? 'right' : 'left');
@@ -1831,6 +1832,38 @@ renderMeshOpts();
 $('exp-all').addEventListener('click', () => { exportScope = 'all'; renderExportScope(); });
 $('exp-sel').addEventListener('click', () => { exportScope = 'sel'; renderExportScope(); });
 document.querySelectorAll<HTMLButtonElement>('#menu-export [data-fmt]').forEach((b) => b.addEventListener('click', () => void doExport(b.dataset.fmt!, b.textContent!)));
+// Open filament databases: the entry shows what is downloaded and how old it is, a click downloads them now
+let filamentsBusy = false;
+function showFilaments(dbs: FilamentDb[]): void {
+  const have = dbs.filter((d) => d.fetched !== null);
+  // The one a lookup uses: the first that is not too old, otherwise the first there is
+  const used = have.find((d) => !d.stale) ?? have[0];
+  $('filaments-sub').textContent = used
+    ? `${used.label}: ${used.count.toLocaleString('en-US')} filaments, updated ${fmtWhen(used.fetched! * 1000, true)}. Renewed once a week when needed.`
+    : 'Not downloaded yet. Happens once a week when the agent looks up a filament.';
+}
+async function renderFilaments(): Promise<void> {
+  if (filamentsBusy) return;
+  const r = await api.filaments.status().catch(() => null);
+  if (r?.ok && !filamentsBusy) showFilaments(r.databases);
+}
+$('btn-filaments').addEventListener('click', () => void (async () => {
+  if (filamentsBusy) return;
+  filamentsBusy = true;
+  const b = $<HTMLButtonElement>('btn-filaments');
+  b.disabled = true;
+  $('filaments-label').textContent = 'Updating filament data …';
+  const r: FilamentDbResult = await api.filaments.update()
+    .catch((e) => ({ ok: false, databases: [], failed: [], error: e instanceof Error ? e.message : String(e) }));
+  filamentsBusy = false;
+  b.disabled = false;
+  $('filaments-label').textContent = 'Update filament data';
+  if (r.databases.length) showFilaments(r.databases);
+  const failed = r.failed.join('. ');
+  if (r.ok && !failed) toast('Filament data updated.');
+  else if (r.ok) toast(`Filament data updated, but ${failed}.`, 'info');
+  else toast(`Filament data was not updated, the last download stays: ${failed || r.error || 'unknown error'}`, 'error');
+})());
 $('exp-step-asm').addEventListener('click', () => { menus.close(); void doExportAssembly(); });
 $('exp-zip').addEventListener('click', () => { menus.close(); void doExportZip(); });
 $('exp-cq').addEventListener('click', () => { menus.close(); void doExportCadQuery(); });

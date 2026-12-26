@@ -370,7 +370,7 @@ const AREA: Record<Exclude<StorageEntry['id'], 'appdata'>, { title: string; icon
   somaai: { title: 'SOMA AI', icon: 'sparkle', desc: () => 'Sign-ins, settings and conversations of SOMA AI, the agent built into SOMA.' },
   voice: { title: 'Voice input', icon: 'mic', desc: () => 'The speech model for voice input. Remove it in Settings > SOMA AI.' },
   logs: { title: 'Logs', icon: 'file', desc: () => 'What the app did and what went wrong, for bug reports. A few MB at most, older entries are dropped.' },
-  other: { title: 'Other', icon: 'file', desc: () => 'Caches of the display, the settings and the state of the app.' },
+  other: { title: 'Other', icon: 'file', desc: () => 'Caches of the display, filament data, the settings and the state of the app.' },
 };
 
 /** Reiter „Shortcuts“: alle Tasten und Mausgesten zum Nachschlagen, die Navigation nach der gewählten Mausbelegung. Nur lesen. */

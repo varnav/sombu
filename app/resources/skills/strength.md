@@ -46,13 +46,20 @@ Strength: tensile strength for plastics and wood, yield strength for metals.
 | PLA, printed | 3500 | 45, across layers 20 | 1.24 |
 | PETG, printed | 2000 | 40, across layers 20 | 1.27 |
 | ABS / ASA, printed | 2000 | 30, across layers 15 | 1.05 |
-| PA (nylon) | 1500 | 50 | 1.14 |
+| PC, printed | 2110 | 55, across layers 34 | 1.20 |
+| TPU 95A, printed | 10 | 27, across layers 22 | 1.22 |
+| PAHT-CF, printed, dry | 3860, across layers 2180 | 92, across layers 47 | 1.06 |
+| PA6-CF, printed, dry | 4430, across layers 2170 | 102, across layers 48 | 1.09 |
+| PET-CF, printed | 4730, across layers 2160 | 74, across layers 35 | 1.29 |
+| PA (nylon) | 1500 | 50, printed across layers 25 | 1.14 |
 | POM | 3000 | 60 | 1.41 |
 | Acrylic (PMMA) | 3200 | 60, brittle | 1.19 |
 | Plywood (birch) | 8000 | 40 | 0.70 |
 | Aluminium 6082 | 70000 | 250 | 2.70 |
 | Steel S235 | 210000 | 235 | 7.85 |
 | Stainless steel 1.4301 | 200000 | 210 | 7.90 |
+
+Other printed materials: `soma filament "PPA-CF"`. Nylon gets softer and weaker with moisture.
 
 ## Weight
 
